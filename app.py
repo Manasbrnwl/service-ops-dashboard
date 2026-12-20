@@ -43,13 +43,40 @@ def normalize(rows):
 
 def load_data():
     if DATA_FILE.exists():
-        return normalize(json.loads(DATA_FILE.read_text()))
+        return normalize(json.loads(DATA_FILE.read_text(encoding='utf-8')))
     # Bootstrap from the published source on first run; cache it for offline starts.
     with urllib.request.urlopen(SOURCE_URL, timeout=20) as response:
         raw = response.read()
     DATA_FILE.parent.mkdir(exist_ok=True)
     DATA_FILE.write_bytes(raw)
     return normalize(json.loads(raw))
+
+
+def filter_rows(rows, params):
+    """Apply the dashboard filters. `params` maps each query key to its first value."""
+    service = params.get('service', 'all').strip().lower()
+    start, end = params.get('from', ''), params.get('to', '')
+    search = params.get('q', '').strip().lower()
+    return [r for r in rows if (service == 'all' or r['service'] == service)
+            and (not start or r['date'] >= start) and (not end or r['date'] <= end)
+            and (not search or search in r['service'] or search in r['region'])]
+
+
+def api_response(path, query, rows):
+    """Return (status, payload) for an /api/ request.
+
+    netlify/lib/api.mjs mirrors this for the Netlify deployment;
+    tests/test_netlify_api.py checks the two give identical responses.
+    """
+    params = {key: values[0] for key, values in parse_qs(query).items()}
+    if path == '/api/services':
+        return 200, sorted({r['service'] for r in rows})
+    filtered = filter_rows(rows, params)
+    if path == '/api/summary':
+        return 200, summary(filtered)
+    if path == '/api/usage':
+        return 200, filtered
+    return 404, {'error': 'Not found'}
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -64,20 +91,8 @@ class Handler(SimpleHTTPRequestHandler):
             except Exception as exc:
                 self.send_json({'error': 'Dataset unavailable. Check your connection or place service-usage.json in data/.', 'detail': str(exc)}, 503)
                 return
-            q = parse_qs(parsed.query)
-            service = q.get('service', ['all'])[0].strip().lower()
-            start, end = q.get('from', [''])[0], q.get('to', [''])[0]
-            search = q.get('q', [''])[0].strip().lower()
-            filtered = [r for r in rows if (service == 'all' or r['service'] == service)
-                        and (not start or r['date'] >= start) and (not end or r['date'] <= end)
-                        and (not search or search in r['service'] or search in r['region'])]
-            if parsed.path == '/api/services':
-                return self.send_json(sorted({r['service'] for r in rows}))
-            if parsed.path == '/api/summary':
-                return self.send_json(summary(filtered))
-            if parsed.path == '/api/usage':
-                return self.send_json(filtered)
-            return self.send_json({'error': 'Not found'}, 404)
+            status, payload = api_response(parsed.path, parsed.query, rows)
+            return self.send_json(payload, status)
         return super().do_GET()
 
     def send_json(self, payload, status=200):
@@ -98,5 +113,6 @@ def summary(rows):
             'missing_cost': sum(r['cost_usd'] is None for r in rows)}
 
 if __name__ == '__main__':
-    print('Service Ops Dashboard → http://localhost:8000')
+    # ASCII only: a non-UTF-8 console encoding (e.g. cp1252 on Windows) would crash on '→'.
+    print('Service Ops Dashboard -> http://localhost:8000', flush=True)
     ThreadingHTTPServer(('0.0.0.0', 8000), Handler).serve_forever()

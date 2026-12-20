@@ -1,0 +1,8 @@
+[build]
+  command = "python3 build.py"
+  publish = "static"
+
+[functions]
+  directory = "netlify/functions"
+  # esbuild inlines the generated netlify/data/usage.json into the function bundle.
+  node_bundler = "esbuild"

@@ -45,6 +45,14 @@ python -m unittest discover -s tests -v
 
 For production, I'd persist the normalized data in a database and calculate trend comparisons against a rolling baseline with alert thresholds agreed with service owners. The current insight is intentionally transparent and heuristic, not an incident detector.
 
+## Deploy (Netlify)
+
+`netlify.toml` configures everything; import the GitHub repo in Netlify and every push to `main` redeploys.
+
+- **Build:** `python3 build.py` fetches the dataset and normalizes it with `app.py`'s code into `netlify/data/usage.json` (not committed). A failed fetch fails the build, so the previous deploy stays live.
+- **Static site:** published from `static/`.
+- **API:** `netlify/functions/api.mjs` serves the same `/api/*` endpoints. Its logic (`netlify/lib/api.mjs`) mirrors `api_response` in `app.py`; `tests/test_netlify_api.py` (needs Node) checks both return identical responses.
+
 ## Publish to a public Git repository
 
 Create an empty public repository on your Git host, then from this directory:
